@@ -16,39 +16,40 @@
  */
 #include <TMCStepper.h>
 
-#define MAX_SPEED  40 // In timer value
-#define MIN_SPEED  1000
+#define MAX_SPEED        40 // In timer value
+#define MIN_SPEED      1000
 
-#define STALL_VALUE 15 // [-64..63]
+#define STALL_VALUE      15 // [-64..63]
 
-// Note: You also have to connect GND, 5V and VM.
-//       A connection diagram can be found in the schematics.
-#define EN_PIN        38    // Enable
-#define DIR_PIN       55    // Direction
-#define STEP_PIN      54    // Step
-#define STEP_PORT     PORTF // Match with STEP_PIN
-#define STEP_BIT_POS  0     // Match with STEP_PIN
-#define CS_PIN        38    // Chip select
-#define SW_MOSI       66    // Software Master Out Slave In (MOSI)
-#define SW_MISO       44    // Software Master In Slave Out (MISO)
-#define SW_SCK        64    // Software Slave Clock (SCK)
+#define EN_PIN           38 // Enable
+#define DIR_PIN          55 // Direction
+#define STEP_PIN         54 // Step
+#define CS_PIN           42 // Chip select
+#define SW_MOSI          66 // Software Master Out Slave In (MOSI)
+#define SW_MISO          44 // Software Master In Slave Out (MISO)
+#define SW_SCK           64 // Software Slave Clock (SCK)
 
-#define R_SENSE 0.11 // Match to your driver
-                     // SilentStepStick series use 0.11
-                     // UltiMachine Einsy and Archim2 boards use 0.2
-                     // Panucatt BSD2660 uses 0.1
+#define R_SENSE 0.11f // Match to your driver
+                      // SilentStepStick series use 0.11
+                      // UltiMachine Einsy and Archim2 boards use 0.2
+                      // Panucatt BSD2660 uses 0.1
+                      // Watterott TMC5160 uses 0.075
 
 // Select your stepper driver type
-//#define USING_TMC2660 // Uncomment if you are using TMC2660 driver
-//TMC2130Stepper driver = TMC2130Stepper(CS_PIN, R_SENSE); // Hardware SPI
-//TMC2130Stepper driver = TMC2130Stepper(CS_PIN, R_SENSE, SW_MOSI, SW_MISO, SW_SCK); // Software SPI
-//TMC2660Stepper driver = TMC2660Stepper(CS_PIN, R_SENSE); // Hardware SPI
-//TMC2660Stepper driver = TMC2660Stepper(CS_PIN, R_SENSE, SW_MOSI, SW_MISO, SW_SCK); // Software SPI
+//TMC2130Stepper driver(CS_PIN, R_SENSE);                           // Hardware SPI
+//TMC2130Stepper driver(CS_PIN, R_SENSE, SW_MOSI, SW_MISO, SW_SCK); // Software SPI
+//TMC5160Stepper driver(CS_PIN, R_SENSE);
+//TMC5160Stepper driver(CS_PIN, R_SENSE, SW_MOSI, SW_MISO, SW_SCK);
 
-bool vsense;
+using namespace TMC2130_n;
 
-uint16_t rms_current(uint8_t CS) {
-  return (float)(CS+1)/32.0 * (vsense?0.180:0.325)/(R_SENSE+0.02) / 1.41421 * 1000;
+// Using direct register manipulation can reach faster stepping times
+#define STEP_PORT     PORTF // Match with STEP_PIN
+#define STEP_BIT_POS      0 // Match with STEP_PIN
+
+ISR(TIMER1_COMPA_vect){
+  //STEP_PORT ^= 1 << STEP_BIT_POS;
+  digitalWrite(STEP_PIN, !digitalRead(STEP_PIN));
 }
 
 void setup() {
@@ -69,13 +70,8 @@ void setup() {
   driver.blank_time(24);
   driver.rms_current(400); // mA
   driver.microsteps(16);
-  driver.sfilt(true); // Improves TMC2660 SG readout
-  #ifdef USING_TMC2660
-    driver.rdsel(0b01);
-  #else
-    driver.TCOOLTHRS(0xFFFFF); // 20bit max
-    driver.THIGH(0);
-  #endif
+  driver.TCOOLTHRS(0xFFFFF); // 20bit max
+  driver.THIGH(0);
   driver.semin(5);
   driver.semax(2);
   driver.sedn(0b01);
@@ -98,13 +94,7 @@ void setup() {
   }
 }
 
-ISR(TIMER1_COMPA_vect){
-  STEP_PORT |= 1 << STEP_BIT_POS;
-  STEP_PORT &= ~(1 << STEP_BIT_POS);
-}
-
-void loop()
-{
+void loop() {
   static uint32_t last_time=0;
   uint32_t ms = millis();
 
@@ -123,11 +113,14 @@ void loop()
 
   if((ms-last_time) > 100) { //run every 0.1s
     last_time = ms;
-    uint32_t drv_status = driver.DRV_STATUS();
+
+    DRV_STATUS_t drv_status{0};
+    drv_status.sr = driver.DRV_STATUS();
+
     Serial.print("0 ");
-    Serial.print((drv_status & SG_RESULT_bm)>>SG_RESULT_bp , DEC);
+    Serial.print(drv_status.sg_result, DEC);
     Serial.print(" ");
-    Serial.println(rms_current((drv_status & CS_ACTUAL_bm)>>CS_ACTUAL_bp), DEC);
+    Serial.println(driver.cs2rms(drv_status.cs_actual), DEC);
   }
 }
 
